@@ -48,6 +48,49 @@ object MmsContentReader {
      */
     private const val BODY_MAX_INLINE_BYTES = 1_048_576L
 
+    /** Placeholder some Android builds store before the real address is known. */
+    private const val INSERT_ADDRESS_TOKEN = "insert-address-token"
+
+    /**
+     * Fallback sender for a downloaded MMS whose FROM row (addr type 137) isn't
+     * there yet. Seen on a Samsung S26 / Android 17 (Nov 2026): the parts are
+     * written in time, the FROM row isn't, and every MMS arrived as "unknown".
+     *
+     * A one-to-one conversation has exactly one canonical address, set when the
+     * thread was made, so it is used. A thread with more than one recipient
+     * (group MMS) returns null: a group message is never pinned on one member.
+     */
+    private fun threadSender(resolver: ContentResolver, mmsId: Long): String? {
+        return try {
+            val threadId = resolver.query(
+                Uri.parse("content://mms/$mmsId"), arrayOf("thread_id"), null, null, null
+            )?.use { c -> if (c.moveToFirst()) c.getLong(0).takeIf { it > 0 } else null }
+                ?: return null
+
+            val recipientIds = resolver.query(
+                Uri.parse("content://mms-sms/conversations?simple=true"),
+                arrayOf("recipient_ids"),
+                "_id = ?",
+                arrayOf(threadId.toString()),
+                null
+            )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                ?.trim()
+                ?.split(Regex("\\s+"))
+                ?.filter { it.isNotEmpty() }
+                ?: return null
+            if (recipientIds.size != 1) return null
+
+            resolver.query(
+                Uri.parse("content://mms-sms/canonical-address/${recipientIds[0]}"),
+                arrayOf("address"), null, null, null
+            )?.use { c ->
+                if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() && it != INSERT_ADDRESS_TOKEN } else null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     /**
      * @param maxInlineBytes maximum size of a part that may be inlined into the
      * message, larger parts are reported as omitted
@@ -90,8 +133,8 @@ object MmsContentReader {
             "type = 137",
             null, null
         )?.use { c ->
-            if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } else null
-        } ?: "unknown"
+            if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() && it != INSERT_ADDRESS_TOKEN } else null
+        } ?: threadSender(resolver, mmsId) ?: "unknown"
 
         // 3. Parts (body text + attachment metadata)
         val partUri = Uri.parse("content://mms/$mmsId/part")

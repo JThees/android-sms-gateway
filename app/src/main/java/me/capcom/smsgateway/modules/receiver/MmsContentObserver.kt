@@ -259,7 +259,8 @@ class MmsContentObserver : KoinComponent {
 
     companion object {
         private const val TAG = "MmsContentObserver"
-        private const val MMS_DOWNLOAD_MAX_RETRIES = 3
+        // pack fork: 3 -> 6 (about 7.5 s) before falling back to "unknown"
+        private const val MMS_DOWNLOAD_MAX_RETRIES = 6
         private const val MMS_DOWNLOAD_RETRY_DELAY_MS = 1500L
     }
 }
